@@ -41,11 +41,11 @@ class SnapshotCommand(QUndoCommand):
         self.after = deepcopy(after)
         self.selected_row = selected_row
 
-    def undo(self):
-        self.window.apply_snapshot(self.before)
-
     def redo(self):
         self.window.apply_snapshot(self.after, self.selected_row)
+
+    def undo(self):
+        self.window.apply_snapshot(self.before)
 
 
 class MainWindow(QMainWindow):
@@ -69,6 +69,43 @@ class MainWindow(QMainWindow):
         self.apply_snapshot([])
         self.undo_stack.setClean()
         self._update_window_title()
+
+    def _build_actions(self):
+        file_menu = self.menuBar().addMenu("File")
+        edit_menu = self.menuBar().addMenu("Edit")
+        tools_menu = self.menuBar().addMenu("Tools")
+        help_menu = self.menuBar().addMenu("Help")
+
+        self._add_action(file_menu, "Open…", "Ctrl+O", self.open_file)
+        self._add_action(file_menu, "Save", "Ctrl+S", self.save_file)
+        self._add_action(file_menu, "Save As…", "Ctrl+Shift+S", self.save_as)
+        self._add_action(file_menu, "Export…", "Ctrl+E", self.export_dialog)
+        file_menu.addSeparator()
+        self._add_action(file_menu, "Exit", "Alt+F4", self.close)
+
+        self._add_action(edit_menu, "Undo", "Ctrl+Z", self.undo_stack.undo)
+        self._add_action(edit_menu, "Redo", "Ctrl+Y", self.undo_stack.redo)
+        edit_menu.addSeparator()
+        self._add_action(edit_menu, "Split cue", "Ctrl+Shift+M", self.split_subtitle)
+        self._add_action(edit_menu, "Merge selected cues", "Ctrl+M", self.merge_subtitles)
+        self._add_action(edit_menu, "Delete selected cues", "Delete", self.delete_selected)
+        self._add_action(edit_menu, "Select all cues", "Ctrl+A", self.table.selectAll)
+
+        self._add_action(tools_menu, "Shift all cues…", "Ctrl+Shift+L", lambda: self.shift_subtitles(False))
+        self._add_action(tools_menu, "Shift selected cues…", "Ctrl+Shift+K", lambda: self.shift_subtitles(True))
+        self._add_action(tools_menu, "Validate subtitles", "F7", self.refresh_diagnostics)
+        self._add_action(tools_menu, "Find", "Ctrl+F", self.search_edit.setFocus)
+        self._add_action(tools_menu, "Replace", "Ctrl+H", self.replace_edit.setFocus)
+
+        self._add_action(help_menu, "About Subtitle Studio", "", self.show_about)
+
+    def _add_action(self, menu, title, shortcut, callback):
+        action = QAction(title, self)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+        action.triggered.connect(callback)
+        menu.addAction(action)
+        return action
 
     def _build_ui(self):
         self.setStyleSheet(self._stylesheet())
@@ -330,43 +367,6 @@ class MainWindow(QMainWindow):
         self.undo_stack.canUndoChanged.connect(self.undo_button.setEnabled)
         self.undo_stack.canRedoChanged.connect(self.redo_button.setEnabled)
 
-    def _build_actions(self):
-        file_menu = self.menuBar().addMenu("File")
-        edit_menu = self.menuBar().addMenu("Edit")
-        tools_menu = self.menuBar().addMenu("Tools")
-        help_menu = self.menuBar().addMenu("Help")
-
-        self._add_action(file_menu, "Open…", "Ctrl+O", self.open_file)
-        self._add_action(file_menu, "Save", "Ctrl+S", self.save_file)
-        self._add_action(file_menu, "Save As…", "Ctrl+Shift+S", self.save_as)
-        self._add_action(file_menu, "Export…", "Ctrl+E", self.export_dialog)
-        file_menu.addSeparator()
-        self._add_action(file_menu, "Exit", "Alt+F4", self.close)
-
-        self._add_action(edit_menu, "Undo", "Ctrl+Z", self.undo_stack.undo)
-        self._add_action(edit_menu, "Redo", "Ctrl+Y", self.undo_stack.redo)
-        edit_menu.addSeparator()
-        self._add_action(edit_menu, "Split cue", "Ctrl+Shift+M", self.split_subtitle)
-        self._add_action(edit_menu, "Merge selected cues", "Ctrl+M", self.merge_subtitles)
-        self._add_action(edit_menu, "Delete selected cues", "Delete", self.delete_selected)
-        self._add_action(edit_menu, "Select all cues", "Ctrl+A", self.table.selectAll)
-
-        self._add_action(tools_menu, "Shift all cues…", "Ctrl+Shift+L", lambda: self.shift_subtitles(False))
-        self._add_action(tools_menu, "Shift selected cues…", "Ctrl+Shift+K", lambda: self.shift_subtitles(True))
-        self._add_action(tools_menu, "Validate subtitles", "F7", self.refresh_diagnostics)
-        self._add_action(tools_menu, "Find", "Ctrl+F", self.search_edit.setFocus)
-        self._add_action(tools_menu, "Replace", "Ctrl+H", self.replace_edit.setFocus)
-
-        self._add_action(help_menu, "About Subtitle Studio", "", self.show_about)
-
-    def _add_action(self, menu, title, shortcut, callback):
-        action = QAction(title, self)
-        if shortcut:
-            action.setShortcut(QKeySequence(shortcut))
-        action.triggered.connect(callback)
-        menu.addAction(action)
-        return action
-
     def _button(self, text, style_name):
         button = QPushButton(text)
         button.setObjectName(style_name)
@@ -421,175 +421,6 @@ class MainWindow(QMainWindow):
             'QSplitter::handle { background: #0a1220; }',
         ])
 
-    def _update_window_title(self, clean=None):
-        name = Path(self.file_path).name if self.file_path else "Untitled"
-        marker = "" if self.undo_stack.isClean() else " •"
-        self.setWindowTitle(f"{name}{marker} — Subtitle Studio")
-        if self.file_path:
-            self.file_label.setText(f"{name}  ·  {self.file_format.upper()}")
-        else:
-            self.file_label.setText("No file open")
-
-    def _read_table_snapshot(self):
-        result = []
-        for row in range(self.table.rowCount()):
-            start_item = self.table.item(row, 1)
-            end_item = self.table.item(row, 2)
-            text_item = self.table.item(row, 4)
-            previous = self._last_snapshot[row] if row < len(self._last_snapshot) else None
-            result.append(
-                Subtitle(
-                    start_item.text() if start_item else "",
-                    end_item.text() if end_item else "",
-                    text_item.text() if text_item else "",
-                    previous.identifier if previous else "",
-                    previous.settings if previous else "",
-                )
-            )
-        return result
-
-    def apply_snapshot(self, snapshot, selected_row=-1):
-        self._loading = True
-        self.subtitles = deepcopy(snapshot)
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(self.subtitles))
-
-        for row, subtitle in enumerate(self.subtitles):
-            start_ms = parse_timestamp(subtitle.start)
-            end_ms = parse_timestamp(subtitle.end)
-            duration = ""
-            if start_ms is not None and end_ms is not None:
-                duration = format_timestamp(max(0, end_ms - start_ms), ",")
-
-            values = [
-                f"{row + 1:03d}",
-                subtitle.start,
-                subtitle.end,
-                duration,
-                subtitle.text,
-            ]
-
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-                if column in (0, 3, 4):
-                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                if column in (0, 3):
-                    item.setForeground(QColor("#7186a1"))
-                elif column in (1, 2):
-                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                self.table.setItem(row, column, item)
-
-            self.table.setRowHeight(row, 42)
-
-        self.table.blockSignals(False)
-        self._last_snapshot = deepcopy(self.subtitles)
-        self.timeline.set_data(self.subtitles, selected_row)
-        self.cue_count_label.setText(f"{len(self.subtitles)} cues")
-        self._loading = False
-
-        if selected_row >= 0 and selected_row < len(self.subtitles):
-            self.table.selectRow(selected_row)
-            self.table.setCurrentCell(selected_row, 4)
-        elif self.subtitles and self.table.currentRow() < 0:
-            self.table.setCurrentCell(0, 4)
-
-        self._selection_changed()
-        self.refresh_diagnostics()
-        self._update_window_title()
-
-    def _on_cell_changed(self, row, column):
-        if self._loading or column not in (1, 2):
-            return
-
-        before = deepcopy(self._last_snapshot)
-        after = self._read_table_snapshot()
-        if before != after:
-            self.undo_stack.push(SnapshotCommand(self, before, after, "Edit subtitle", row))
-
-    def _edit_subtitle_text(self, row, column):
-        if column != 4 or row < 0 or row >= len(self.subtitles):
-            return
-
-        current = self.subtitles[row].text
-        updated, accepted = QInputDialog.getMultiLineText(
-            self,
-            "Edit subtitle text",
-            "Subtitle text:",
-            current,
-        )
-        if not accepted or updated == current:
-            return
-
-        after = deepcopy(self.subtitles)
-        after[row].text = updated
-        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Edit subtitle text", row))
-
-    def _selection_changed(self):
-        row = self.table.currentRow()
-        self.timeline.set_selected_row(row)
-        self.update_preview()
-
-    def _current_cell_changed(self, current_row, current_column, previous_row, previous_column):
-        self.timeline.set_selected_row(current_row)
-        self.update_preview()
-
-    def update_preview(self):
-        row = self.table.currentRow()
-        if row < 0 or row >= len(self.subtitles):
-            self.preview_meta.setText("Select a cue to preview")
-            self.preview_text.setText("Your subtitle will appear here")
-            return
-
-        subtitle = self.subtitles[row]
-        self.preview_meta.setText(f"CUE {row + 1:03d}   {subtitle.start}  →  {subtitle.end}")
-        self.preview_text.setText(subtitle.text if subtitle.text.strip() else " ")
-        self.timeline.set_selected_row(row)
-
-    def selected_rows(self):
-        return sorted({index.row() for index in self.table.selectionModel().selectedRows()})
-
-    def _select_row(self, row):
-        if 0 <= row < self.table.rowCount():
-            self.table.clearSelection()
-            self.table.selectRow(row)
-            self.table.setCurrentCell(row, 4)
-            self.table.scrollToItem(self.table.item(row, 4))
-
-    def _issue_clicked(self, item):
-        row = item.data(Qt.ItemDataRole.UserRole)
-        if row is not None:
-            self._select_row(row)
-
-    def refresh_diagnostics(self):
-        issues = validate_subtitles(self.subtitles)
-        self.issues_list.clear()
-
-        errors = sum(1 for issue in issues if issue[1] == "error")
-        warnings = sum(1 for issue in issues if issue[1] == "warning")
-
-        for row, severity, message in issues:
-            prefix = "ERROR" if severity == "error" else "WARNING"
-            item = QListWidgetItem(f"{prefix}   Cue {row + 1:03d}   {message}")
-            item.setData(Qt.ItemDataRole.UserRole, row)
-            item.setForeground(QColor("#ff858d" if severity == "error" else "#f0bd72"))
-            self.issues_list.addItem(item)
-
-        if not issues:
-            item = QListWidgetItem("✓   No timing or text issues detected")
-            item.setForeground(QColor("#72d7b9"))
-            self.issues_list.addItem(item)
-
-        if errors or warnings:
-            self.issue_count_label.setText(f"{errors} errors  ·  {warnings} warnings")
-        else:
-            self.issue_count_label.setText("No issues")
-
-        self.statusBar().showMessage(
-            f"Validation complete — {errors} errors, {warnings} warnings",
-            3500,
-        )
-        return issues
-
     def open_file(self):
         if not self._maybe_save():
             return
@@ -618,26 +449,6 @@ class MainWindow(QMainWindow):
         self.undo_stack.setClean()
         self._update_window_title()
         self.statusBar().showMessage(f"Opened {Path(path).name} · {len(subtitles)} cues", 5000)
-
-    def _maybe_save(self):
-        if self.undo_stack.isClean() or not self.subtitles:
-            return True
-
-        answer = QMessageBox.warning(
-            self,
-            "Unsaved changes",
-            "This subtitle document has unsaved changes.",
-            QMessageBox.StandardButton.Save
-            | QMessageBox.StandardButton.Discard
-            | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Save,
-        )
-
-        if answer == QMessageBox.StandardButton.Save:
-            return self.save_file()
-        if answer == QMessageBox.StandardButton.Discard:
-            return True
-        return False
 
     def save_file(self):
         if not self.file_path:
@@ -723,44 +534,280 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Exported {Path(path).name}", 5000)
         return True
 
-    def shift_subtitles(self, selected_only):
-        rows = self.selected_rows() if selected_only else list(range(len(self.subtitles)))
-        if not rows:
-            QMessageBox.information(self, "Shift subtitles", "Select one or more subtitle cues first.")
-            return
+    def _maybe_save(self):
+        if self.undo_stack.isClean() or not self.subtitles:
+            return True
 
-        duration_text, accepted = QInputDialog.getText(
+        answer = QMessageBox.warning(
             self,
-            "Shift subtitles",
-            "Enter a signed duration (example: 00:00:01.250 or -00:00:00.500):",
-            text="00:00:01.000",
+            "Unsaved changes",
+            "This subtitle document has unsaved changes.",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Save,
         )
-        if not accepted:
+
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_file()
+        if answer == QMessageBox.StandardButton.Discard:
+            return True
+        return False
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            paths = [url.toLocalFile() for url in event.mimeData().urls()]
+            if any(Path(path).suffix.lower() in {".srt", ".vtt"} for path in paths):
+                event.acceptProposedAction()
+                return
+        event.ignore()
+
+    def dropEvent(self, event):
+        paths = [url.toLocalFile() for url in event.mimeData().urls()]
+        path = next((path for path in paths if Path(path).suffix.lower() in {".srt", ".vtt"}), None)
+        if path:
+            if not self._maybe_save():
+                return
+            try:
+                file_format = "vtt" if Path(path).suffix.lower() == ".vtt" else "srt"
+                content = Path(path).read_text(encoding="utf-8-sig")
+                subtitles = parse_file_content(content, file_format)
+            except (OSError, UnicodeError) as error:
+                QMessageBox.critical(self, "Could not open file", str(error))
+                return
+
+            self.file_path = path
+            self.file_format = file_format
+            self.undo_stack.clear()
+            self.apply_snapshot(subtitles)
+            self.undo_stack.setClean()
+            self.statusBar().showMessage(f"Opened {Path(path).name} · {len(subtitles)} cues", 5000)
+            event.acceptProposedAction()
+
+    def closeEvent(self, event):
+        if self._maybe_save():
+            event.accept()
+        else:
+            event.ignore()
+
+    def apply_snapshot(self, snapshot, selected_row=-1):
+        self._loading = True
+        self.subtitles = deepcopy(snapshot)
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(self.subtitles))
+
+        for row, subtitle in enumerate(self.subtitles):
+            start_ms = parse_timestamp(subtitle.start)
+            end_ms = parse_timestamp(subtitle.end)
+            duration = ""
+            if start_ms is not None and end_ms is not None:
+                duration = format_timestamp(max(0, end_ms - start_ms), ",")
+
+            values = [
+                f"{row + 1:03d}",
+                subtitle.start,
+                subtitle.end,
+                duration,
+                subtitle.text,
+            ]
+
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                if column in (0, 3, 4):
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                if column in (0, 3):
+                    item.setForeground(QColor("#7186a1"))
+                elif column in (1, 2):
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.table.setItem(row, column, item)
+
+            self.table.setRowHeight(row, 42)
+
+        self.table.blockSignals(False)
+        self._last_snapshot = deepcopy(self.subtitles)
+        self.timeline.set_data(self.subtitles, selected_row)
+        self.cue_count_label.setText(f"{len(self.subtitles)} cues")
+        self._loading = False
+
+        if selected_row >= 0 and selected_row < len(self.subtitles):
+            self.table.selectRow(selected_row)
+            self.table.setCurrentCell(selected_row, 4)
+        elif self.subtitles and self.table.currentRow() < 0:
+            self.table.setCurrentCell(0, 4)
+
+        self._selection_changed()
+        self.refresh_diagnostics()
+        self._update_window_title()
+
+    def _read_table_snapshot(self):
+        result = []
+        for row in range(self.table.rowCount()):
+            start_item = self.table.item(row, 1)
+            end_item = self.table.item(row, 2)
+            text_item = self.table.item(row, 4)
+            previous = self._last_snapshot[row] if row < len(self._last_snapshot) else None
+            result.append(
+                Subtitle(
+                    start_item.text() if start_item else "",
+                    end_item.text() if end_item else "",
+                    text_item.text() if text_item else "",
+                    previous.identifier if previous else "",
+                    previous.settings if previous else "",
+                )
+            )
+        return result
+
+    def _on_cell_changed(self, row, column):
+        if self._loading or column not in (1, 2):
             return
 
-        delta = parse_duration(duration_text)
-        if delta is None:
-            QMessageBox.warning(self, "Invalid duration", "Use HH:MM:SS.mmm or MM:SS.mmm.")
+        before = deepcopy(self._last_snapshot)
+        after = self._read_table_snapshot()
+        if before != after:
+            self.undo_stack.push(SnapshotCommand(self, before, after, "Edit subtitle", row))
+
+    def _edit_subtitle_text(self, row, column):
+        if column != 4 or row < 0 or row >= len(self.subtitles):
+            return
+
+        current = self.subtitles[row].text
+        updated, accepted = QInputDialog.getMultiLineText(
+            self,
+            "Edit subtitle text",
+            "Subtitle text:",
+            current,
+        )
+        if not accepted or updated == current:
             return
 
         after = deepcopy(self.subtitles)
-        for row in rows:
-            start = parse_timestamp(after[row].start)
-            end = parse_timestamp(after[row].end)
-            if start is None or end is None:
-                QMessageBox.warning(self, "Invalid cue", f"Cue {row + 1} has an invalid timestamp.")
-                return
-            new_start = start + delta
-            new_end = end + delta
-            if new_start < 0 or new_end <= new_start:
-                QMessageBox.warning(self, "Shift out of range", f"Shifting cue {row + 1} would create an invalid time range.")
-                return
-            after[row].start = format_timestamp(new_start, ",")
-            after[row].end = format_timestamp(new_end, ",")
+        after[row].text = updated
+        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Edit subtitle text", row))
 
-        label = "Shift selected cues" if selected_only else "Shift all cues"
-        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, label, rows[0]))
-        self.statusBar().showMessage(f"Shifted {len(rows)} cue(s)", 3500)
+    def _update_window_title(self, clean=None):
+        name = Path(self.file_path).name if self.file_path else "Untitled"
+        marker = "" if self.undo_stack.isClean() else " •"
+        self.setWindowTitle(f"{name}{marker} — Subtitle Studio")
+        if self.file_path:
+            self.file_label.setText(f"{name}  ·  {self.file_format.upper()}")
+        else:
+            self.file_label.setText("No file open")
+
+    def selected_rows(self):
+        return sorted({index.row() for index in self.table.selectionModel().selectedRows()})
+
+    def _select_row(self, row):
+        if 0 <= row < self.table.rowCount():
+            self.table.clearSelection()
+            self.table.selectRow(row)
+            self.table.setCurrentCell(row, 4)
+            self.table.scrollToItem(self.table.item(row, 4))
+
+    def _selection_changed(self):
+        row = self.table.currentRow()
+        self.timeline.set_selected_row(row)
+        self.update_preview()
+
+    def _current_cell_changed(self, current_row, current_column, previous_row, previous_column):
+        self.timeline.set_selected_row(current_row)
+        self.update_preview()
+
+    def update_preview(self):
+        row = self.table.currentRow()
+        if row < 0 or row >= len(self.subtitles):
+            self.preview_meta.setText("Select a cue to preview")
+            self.preview_text.setText("Your subtitle will appear here")
+            return
+
+        subtitle = self.subtitles[row]
+        self.preview_meta.setText(f"CUE {row + 1:03d}   {subtitle.start}  →  {subtitle.end}")
+        self.preview_text.setText(subtitle.text if subtitle.text.strip() else " ")
+        self.timeline.set_selected_row(row)
+
+    def refresh_diagnostics(self):
+        issues = validate_subtitles(self.subtitles)
+        self.issues_list.clear()
+
+        errors = sum(1 for issue in issues if issue[1] == "error")
+        warnings = sum(1 for issue in issues if issue[1] == "warning")
+
+        for row, severity, message in issues:
+            prefix = "ERROR" if severity == "error" else "WARNING"
+            item = QListWidgetItem(f"{prefix}   Cue {row + 1:03d}   {message}")
+            item.setData(Qt.ItemDataRole.UserRole, row)
+            item.setForeground(QColor("#ff858d" if severity == "error" else "#f0bd72"))
+            self.issues_list.addItem(item)
+
+        if not issues:
+            item = QListWidgetItem("✓   No timing or text issues detected")
+            item.setForeground(QColor("#72d7b9"))
+            self.issues_list.addItem(item)
+
+        if errors or warnings:
+            self.issue_count_label.setText(f"{errors} errors  ·  {warnings} warnings")
+        else:
+            self.issue_count_label.setText("No issues")
+
+        self.statusBar().showMessage(
+            f"Validation complete — {errors} errors, {warnings} warnings",
+            3500,
+        )
+        return issues
+
+    def _issue_clicked(self, item):
+        row = item.data(Qt.ItemDataRole.UserRole)
+        if row is not None:
+            self._select_row(row)
+
+    def delete_selected(self):
+        rows = self.selected_rows()
+        if not rows:
+            return
+
+        after = deepcopy(self.subtitles)
+        for row in reversed(rows):
+            del after[row]
+
+        selected_row = min(rows[0], len(after) - 1)
+        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Delete subtitle cues", selected_row))
+
+    def merge_subtitles(self):
+        rows = self.selected_rows()
+        if len(rows) != 2:
+            QMessageBox.information(self, "Merge cues", "Select exactly two adjacent subtitle cues.")
+            return
+
+        first_row, second_row = rows
+        if second_row != first_row + 1:
+            QMessageBox.warning(self, "Merge cues", "The selected cues must be next to each other in the table.")
+            return
+
+        first = self.subtitles[first_row]
+        second = self.subtitles[second_row]
+        first_start = parse_timestamp(first.start)
+        second_start = parse_timestamp(second.start)
+        first_end = parse_timestamp(first.end)
+        second_end = parse_timestamp(second.end)
+
+        if None in (first_start, second_start, first_end, second_end):
+            QMessageBox.warning(self, "Merge cues", "Both cues need valid timestamps before they can be merged.")
+            return
+
+        merged_start = min(first_start, second_start)
+        merged_end = max(first_end, second_end)
+        merged_text = "\n".join(part for part in (first.text.strip(), second.text.strip()) if part)
+        merged = Subtitle(
+            format_timestamp(merged_start, ","),
+            format_timestamp(merged_end, ","),
+            merged_text,
+            first.identifier,
+            first.settings,
+        )
+
+        after = deepcopy(self.subtitles)
+        after[first_row:second_row + 1] = [merged]
+        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Merge subtitle cues", first_row))
+        self.statusBar().showMessage("Subtitle cues merged", 3000)
 
     def split_subtitle(self):
         rows = self.selected_rows()
@@ -830,55 +877,44 @@ class MainWindow(QMainWindow):
 
         return " ".join(words[:best_index]), " ".join(words[best_index:])
 
-    def merge_subtitles(self):
-        rows = self.selected_rows()
-        if len(rows) != 2:
-            QMessageBox.information(self, "Merge cues", "Select exactly two adjacent subtitle cues.")
-            return
-
-        first_row, second_row = rows
-        if second_row != first_row + 1:
-            QMessageBox.warning(self, "Merge cues", "The selected cues must be next to each other in the table.")
-            return
-
-        first = self.subtitles[first_row]
-        second = self.subtitles[second_row]
-        first_start = parse_timestamp(first.start)
-        second_start = parse_timestamp(second.start)
-        first_end = parse_timestamp(first.end)
-        second_end = parse_timestamp(second.end)
-
-        if None in (first_start, second_start, first_end, second_end):
-            QMessageBox.warning(self, "Merge cues", "Both cues need valid timestamps before they can be merged.")
-            return
-
-        merged_start = min(first_start, second_start)
-        merged_end = max(first_end, second_end)
-        merged_text = "\n".join(part for part in (first.text.strip(), second.text.strip()) if part)
-        merged = Subtitle(
-            format_timestamp(merged_start, ","),
-            format_timestamp(merged_end, ","),
-            merged_text,
-            first.identifier,
-            first.settings,
-        )
-
-        after = deepcopy(self.subtitles)
-        after[first_row:second_row + 1] = [merged]
-        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Merge subtitle cues", first_row))
-        self.statusBar().showMessage("Subtitle cues merged", 3000)
-
-    def delete_selected(self):
-        rows = self.selected_rows()
+    def shift_subtitles(self, selected_only):
+        rows = self.selected_rows() if selected_only else list(range(len(self.subtitles)))
         if not rows:
+            QMessageBox.information(self, "Shift subtitles", "Select one or more subtitle cues first.")
+            return
+
+        duration_text, accepted = QInputDialog.getText(
+            self,
+            "Shift subtitles",
+            "Enter a signed duration (example: 00:00:01.250 or -00:00:00.500):",
+            text="00:00:01.000",
+        )
+        if not accepted:
+            return
+
+        delta = parse_duration(duration_text)
+        if delta is None:
+            QMessageBox.warning(self, "Invalid duration", "Use HH:MM:SS.mmm or MM:SS.mmm.")
             return
 
         after = deepcopy(self.subtitles)
-        for row in reversed(rows):
-            del after[row]
+        for row in rows:
+            start = parse_timestamp(after[row].start)
+            end = parse_timestamp(after[row].end)
+            if start is None or end is None:
+                QMessageBox.warning(self, "Invalid cue", f"Cue {row + 1} has an invalid timestamp.")
+                return
+            new_start = start + delta
+            new_end = end + delta
+            if new_start < 0 or new_end <= new_start:
+                QMessageBox.warning(self, "Shift out of range", f"Shifting cue {row + 1} would create an invalid time range.")
+                return
+            after[row].start = format_timestamp(new_start, ",")
+            after[row].end = format_timestamp(new_end, ",")
 
-        selected_row = min(rows[0], len(after) - 1)
-        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Delete subtitle cues", selected_row))
+        label = "Shift selected cues" if selected_only else "Shift all cues"
+        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, label, rows[0]))
+        self.statusBar().showMessage(f"Shifted {len(rows)} cue(s)", 3500)
 
     def find_next(self):
         query = self.search_edit.text()
@@ -899,6 +935,27 @@ class MainWindow(QMainWindow):
                 return
 
         self.statusBar().showMessage("No matching subtitle text found", 3000)
+
+    def replace_all(self):
+        query = self.search_edit.text()
+        replacement = self.replace_edit.text()
+        if not query:
+            return
+
+        after = deepcopy(self.subtitles)
+        count = 0
+        for subtitle in after:
+            updated = self._replace_case_insensitive(subtitle.text, query, replacement)
+            if updated != subtitle.text:
+                count += subtitle.text.casefold().count(query.casefold())
+                subtitle.text = updated
+
+        if not count:
+            self.statusBar().showMessage("No matching subtitle text found", 3000)
+            return
+
+        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Replace all subtitle text"))
+        self.statusBar().showMessage(f"Replaced {count} occurrence(s)", 3500)
 
     def replace_current(self):
         query = self.search_edit.text()
@@ -923,27 +980,6 @@ class MainWindow(QMainWindow):
         after[row].text = updated_text
         self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Replace subtitle text", row))
 
-    def replace_all(self):
-        query = self.search_edit.text()
-        replacement = self.replace_edit.text()
-        if not query:
-            return
-
-        after = deepcopy(self.subtitles)
-        count = 0
-        for subtitle in after:
-            updated = self._replace_case_insensitive(subtitle.text, query, replacement)
-            if updated != subtitle.text:
-                count += subtitle.text.casefold().count(query.casefold())
-                subtitle.text = updated
-
-        if not count:
-            self.statusBar().showMessage("No matching subtitle text found", 3000)
-            return
-
-        self.undo_stack.push(SnapshotCommand(self, self.subtitles, after, "Replace all subtitle text"))
-        self.statusBar().showMessage(f"Replaced {count} occurrence(s)", 3500)
-
     def _replace_case_insensitive(self, text, query, replacement, limit=0):
         import re
         pattern = re.compile(re.escape(query), re.IGNORECASE)
@@ -956,42 +992,6 @@ class MainWindow(QMainWindow):
             "Subtitle Studio is a focused subtitle editing workstation for SRT and WebVTT files.\n\n"
             "Edit cue timing and text, inspect the timeline, validate timing issues, and export clean subtitle files.",
         )
-
-    def dragEnterEvent(self, event):
-        if event.mimeData().hasUrls():
-            paths = [url.toLocalFile() for url in event.mimeData().urls()]
-            if any(Path(path).suffix.lower() in {".srt", ".vtt"} for path in paths):
-                event.acceptProposedAction()
-                return
-        event.ignore()
-
-    def dropEvent(self, event):
-        paths = [url.toLocalFile() for url in event.mimeData().urls()]
-        path = next((path for path in paths if Path(path).suffix.lower() in {".srt", ".vtt"}), None)
-        if path:
-            if not self._maybe_save():
-                return
-            try:
-                file_format = "vtt" if Path(path).suffix.lower() == ".vtt" else "srt"
-                content = Path(path).read_text(encoding="utf-8-sig")
-                subtitles = parse_file_content(content, file_format)
-            except (OSError, UnicodeError) as error:
-                QMessageBox.critical(self, "Could not open file", str(error))
-                return
-
-            self.file_path = path
-            self.file_format = file_format
-            self.undo_stack.clear()
-            self.apply_snapshot(subtitles)
-            self.undo_stack.setClean()
-            self.statusBar().showMessage(f"Opened {Path(path).name} · {len(subtitles)} cues", 5000)
-            event.acceptProposedAction()
-
-    def closeEvent(self, event):
-        if self._maybe_save():
-            event.accept()
-        else:
-            event.ignore()
 
 
 def run():
